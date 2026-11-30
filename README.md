@@ -88,13 +88,3 @@ control/batch_id=<id>/run_id=<id>/etl-audit.json
 Defaults such as the 30-second HTTP timeout, 0.25-second pacing, five attempts,
 and 1–16-second jittered backoff are engineering starting values,
 not measured USGS limits. Change them only if pilot evidence warrants it.
-
-## Evidence and integrity
-
-Record real counts, request/run/query IDs, durations, object sizes, Athena bytes
-scanned, and available cost data from the actual lab run. Do not present defaults
-or estimates as measurements. Keep credentials and account identifiers out of
-commits and screenshots.
-
-The report should disclose the AI tool and precisely describe assistance used,
-consistent with the professor's in-class permission.
