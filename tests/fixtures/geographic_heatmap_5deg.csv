@@ -1,0 +1,5 @@
+longitude_lower,longitude_center,latitude_lower,latitude_center,event_count
+-180.0,-177.5,-90.0,-87.5,1
+-125.0,-122.5,35.0,37.5,8
+140.0,142.5,35.0,37.5,5
+175.0,177.5,85.0,87.5,2

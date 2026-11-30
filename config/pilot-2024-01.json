@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "batch_id": "pilot-2024-01-v1",
+  "run_id": "pilot-2024-01-run-001",
+  "bucket": "REPLACE_WITH_YOUR_BUCKET",
+  "event_type": "earthquake",
+  "min_magnitude": 4.5,
+  "page_size": 100,
+  "windows": [
+    {
+      "window_id": "2024-01",
+      "start_time": "2024-01-01T00:00:00.000Z",
+      "end_time": "2024-01-31T23:59:59.999Z"
+    }
+  ]
+}

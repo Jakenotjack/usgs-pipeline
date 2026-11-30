@@ -1,0 +1,231 @@
+{
+  "Comment": "DS4300 USGS historical batch: ingest, transform, then catalog",
+  "StartAt": "PrepareCrawlerTarget",
+  "States": {
+    "PrepareCrawlerTarget": {
+      "Type": "Pass",
+      "Parameters": {
+        "s3_path.$": "States.Format('s3://{}/curated/run_id={}/', $.bucket, $.run_id)"
+      },
+      "ResultPath": "$.expected_crawler",
+      "Next": "GetCrawlerBeforeRun"
+    },
+    "GetCrawlerBeforeRun": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:glue:getCrawler",
+      "Parameters": {
+        "Name": "${CrawlerName}"
+      },
+      "ResultPath": "$.crawler_before",
+      "Next": "ValidateCrawlerTarget"
+    },
+    "ValidateCrawlerTarget": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.crawler_before.Crawler.Targets.S3Targets[0].Path",
+              "StringEqualsPath": "$.expected_crawler.s3_path"
+            },
+            {
+              "Variable": "$.crawler_before.Crawler.Targets.S3Targets[1].Path",
+              "IsPresent": false
+            }
+          ],
+          "Next": "IngestWindows"
+        }
+      ],
+      "Default": "CrawlerTargetMismatch"
+    },
+    "CrawlerTargetMismatch": {
+      "Type": "Fail",
+      "Error": "CrawlerTargetMismatch",
+      "Cause": "Crawler must have exactly one S3 target matching this bucket and run_id."
+    },
+    "IngestWindows": {
+      "Type": "Map",
+      "ItemsPath": "$.windows",
+      "MaxConcurrency": 1,
+      "ItemSelector": {
+        "batch_id.$": "$.batch_id",
+        "event_type.$": "$.event_type",
+        "min_magnitude.$": "$.min_magnitude",
+        "page_size.$": "$.page_size",
+        "window_id.$": "$$.Map.Item.Value.window_id",
+        "start_time.$": "$$.Map.Item.Value.start_time",
+        "end_time.$": "$$.Map.Item.Value.end_time"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "InvokeIngestLambda",
+        "States": {
+          "InvokeIngestLambda": {
+            "Type": "Task",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "${LambdaFunctionArn}",
+              "Payload.$": "$"
+            },
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }
+            ],
+            "OutputPath": "$.Payload",
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.ingestion_results",
+      "Next": "RunGlueETL"
+    },
+    "RunGlueETL": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "${GlueJobName}",
+        "Arguments": {
+          "--BUCKET.$": "$.bucket",
+          "--BATCH_ID.$": "$.batch_id",
+          "--RUN_ID.$": "$.run_id",
+          "--MARKER_KEYS_JSON.$": "States.JsonToString($.ingestion_results[*].marker_key)"
+        }
+      },
+      "ResultPath": "$.glue_result",
+      "Next": "StartCrawler"
+    },
+    "StartCrawler": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:glue:startCrawler",
+      "Parameters": {
+        "Name": "${CrawlerName}"
+      },
+      "ResultPath": "$.crawler_start",
+      "Next": "InitializeCrawlerPoll"
+    },
+    "InitializeCrawlerPoll": {
+      "Type": "Pass",
+      "Result": {
+        "count": 0
+      },
+      "ResultPath": "$.crawler_poll",
+      "Next": "WaitForCrawler"
+    },
+    "WaitForCrawler": {
+      "Type": "Wait",
+      "Seconds": 15,
+      "Next": "GetCrawler"
+    },
+    "GetCrawler": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:glue:getCrawler",
+      "Parameters": {
+        "Name": "${CrawlerName}"
+      },
+      "ResultPath": "$.crawler_status",
+      "Next": "CrawlerReady"
+    },
+    "CrawlerReady": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.crawler_status.Crawler.State",
+          "StringEquals": "READY",
+          "Next": "CheckLastCrawl"
+        }
+      ],
+      "Default": "CheckCrawlerPollLimit"
+    },
+    "CheckCrawlerPollLimit": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.crawler_poll.count",
+          "NumericGreaterThanEquals": 40,
+          "Next": "CrawlerTimedOut"
+        }
+      ],
+      "Default": "IncrementCrawlerPoll"
+    },
+    "IncrementCrawlerPoll": {
+      "Type": "Pass",
+      "Parameters": {
+        "count.$": "States.MathAdd($.crawler_poll.count, 1)"
+      },
+      "ResultPath": "$.crawler_poll",
+      "Next": "WaitForCrawler"
+    },
+    "CheckLastCrawl": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.crawler_status.Crawler.LastCrawl.Status",
+          "StringEquals": "SUCCEEDED",
+          "Next": "CheckCrawlFreshness"
+        }
+      ],
+      "Default": "CrawlerFailed"
+    },
+    "CheckCrawlFreshness": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "And": [
+            {
+              "Variable": "$.crawler_before.Crawler.LastCrawl.StartTime",
+              "IsPresent": true
+            },
+            {
+              "Variable": "$.crawler_status.Crawler.LastCrawl.StartTime",
+              "NumericGreaterThanPath": "$.crawler_before.Crawler.LastCrawl.StartTime"
+            }
+          ],
+          "Next": "PipelineSucceeded"
+        },
+        {
+          "And": [
+            {
+              "Variable": "$.crawler_before.Crawler.LastCrawl.StartTime",
+              "IsPresent": false
+            },
+            {
+              "Variable": "$.crawler_status.Crawler.LastCrawl.StartTime",
+              "IsPresent": true
+            }
+          ],
+          "Next": "PipelineSucceeded"
+        }
+      ],
+      "Default": "CrawlerWasStale"
+    },
+    "CrawlerFailed": {
+      "Type": "Fail",
+      "Error": "CrawlerDidNotSucceed",
+      "Cause": "The current Glue crawler run did not report SUCCEEDED."
+    },
+    "CrawlerTimedOut": {
+      "Type": "Fail",
+      "Error": "CrawlerTimedOut",
+      "Cause": "Crawler did not return to READY within the bounded polling period."
+    },
+    "CrawlerWasStale": {
+      "Type": "Fail",
+      "Error": "CrawlerWasStale",
+      "Cause": "Crawler status did not show a new crawl started by this execution."
+    },
+    "PipelineSucceeded": {
+      "Type": "Succeed"
+    }
+  }
+}
