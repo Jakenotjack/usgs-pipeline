@@ -9,4 +9,5 @@ build/
 viz/output/
 viz/data/*.csv
 evidence/private/
+config/*.local.json
 .env

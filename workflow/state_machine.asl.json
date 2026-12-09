@@ -188,7 +188,7 @@
             },
             {
               "Variable": "$.crawler_status.Crawler.LastCrawl.StartTime",
-              "NumericGreaterThanPath": "$.crawler_before.Crawler.LastCrawl.StartTime"
+              "TimestampGreaterThanPath": "$.crawler_before.Crawler.LastCrawl.StartTime"
             }
           ],
           "Next": "PipelineSucceeded"

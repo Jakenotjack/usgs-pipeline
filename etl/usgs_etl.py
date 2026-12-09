@@ -314,12 +314,19 @@ audit = {
 audit_key = (
     f"control/batch_id={batch_id}/run_id={run_id}/etl-audit.json"
 )
+
+
+def prevent_audit_overwrite(model, params, **kwargs):
+    """Inject the conditional header for Glue runtimes with older botocore models."""
+    params.setdefault("headers", {})["If-None-Match"] = "*"
+
+
+s3.meta.events.register("before-call.s3.PutObject", prevent_audit_overwrite)
 s3.put_object(
     Bucket=bucket,
     Key=audit_key,
     Body=json.dumps(audit, indent=2, sort_keys=True).encode(),
     ContentType="application/json",
     ServerSideEncryption="AES256",
-    IfNoneMatch="*",
 )
 log_event("etl_succeeded", audit_key=audit_key, **audit)

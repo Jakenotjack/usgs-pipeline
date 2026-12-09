@@ -110,7 +110,7 @@ class WorkflowTests(unittest.TestCase):
         freshness_rule = definition["States"]["CheckCrawlFreshness"]["Choices"][0][
             "And"
         ][1]
-        self.assertIn("NumericGreaterThanPath", freshness_rule)
+        self.assertIn("TimestampGreaterThanPath", freshness_rule)
         self.assertEqual(
             definition["States"]["PipelineSucceeded"]["Type"], "Succeed"
         )
